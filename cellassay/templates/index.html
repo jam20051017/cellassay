@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CellAssay · 细胞图像定量</title>
+<style>
+  :root{
+    --bg:#F4F6FB; --card:#FFFFFF; --ink:#16202E; --sub:#5D6D82; --mute:#8B9AAC;
+    --line:#E4EAF3; --accent:#2F5597; --accent-soft:#EAF0FB;
+    --teal:#0E9C8B; --teal-soft:#E4F6F3; --warn:#C2410C; --warn-soft:#FFF1E7;
+    --ok:#177E5C; --shadow:0 1px 2px rgba(22,32,46,.04),0 8px 28px rgba(22,32,46,.06);
+    --shadow-lift:0 2px 6px rgba(22,32,46,.06),0 18px 42px rgba(22,32,46,.10);
+    --r:16px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:
+      radial-gradient(1200px 500px at 12% -10%, #E9F1FF 0%, transparent 60%),
+      radial-gradient(900px 420px at 92% 0%, #E6F7F4 0%, transparent 55%),
+      var(--bg);
+    color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,-apple-system,sans-serif;
+    font-size:14px; line-height:1.6; -webkit-font-smoothing:antialiased;
+    padding-bottom:96px;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:34px 28px 0}
+  /* ---------- header ---------- */
+  header{display:flex;align-items:flex-start;gap:16px;margin-bottom:26px}
+  .mark{
+    width:46px;height:46px;border-radius:13px;flex:none;
+    background:linear-gradient(135deg,#3B6BC4,#2F5597 55%,#0E9C8B);
+    display:grid;place-items:center;box-shadow:0 6px 18px rgba(47,85,151,.28);
+  }
+  h1{font-size:22px;font-weight:700;margin:0;letter-spacing:.2px}
+  .sub{color:var(--sub);font-size:13px;margin-top:2px}
+  .badge{
+    margin-left:auto;display:flex;align-items:center;gap:7px;
+    background:var(--card);border:1px solid var(--line);border-radius:999px;
+    padding:7px 14px;font-size:12px;color:var(--sub);box-shadow:var(--shadow);
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 4px var(--teal-soft)}
+  /* ---------- section ---------- */
+  .sec{margin-bottom:22px}
+  .sec-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .step{
+    width:22px;height:22px;border-radius:7px;background:var(--accent-soft);color:var(--accent);
+    font-size:12px;font-weight:700;display:grid;place-items:center;flex:none;
+  }
+  .sec-title{font-weight:600;font-size:14.5px}
+  .sec-hint{color:var(--mute);font-size:12.5px}
+  /* ---------- assay cards ---------- */
+  .assays{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .assay{
+    position:relative;background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);
+    padding:18px 18px 16px;cursor:pointer;transition:transform .28s cubic-bezier(.16,1,.3,1),box-shadow .28s,border-color .2s;
+    box-shadow:var(--shadow);overflow:hidden;
+  }
+  .assay:hover{transform:translateY(-3px);box-shadow:var(--shadow-lift)}
+  .assay.on{border-color:var(--accent);box-shadow:0 0 0 4px rgba(47,85,151,.10),var(--shadow-lift)}
+  .assay.on::after{
+    content:"";position:absolute;inset:0 auto 0 0;width:4px;
+    background:linear-gradient(180deg,#3B6BC4,#0E9C8B);
+  }
+  .assay h3{margin:10px 0 4px;font-size:15px;font-weight:650}
+  .assay p{margin:0;color:var(--sub);font-size:12.5px}
+  .assay .tick{
+    position:absolute;top:14px;right:14px;width:20px;height:20px;border-radius:50%;
+    border:1.5px solid var(--line);display:grid;place-items:center;opacity:0;transform:scale(.7);
+    transition:.25s;background:var(--accent);
+  }
+  .assay.on .tick{opacity:1;transform:scale(1)}
+  .ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--accent-soft)}
+  .ico.t{background:var(--teal-soft)}
+  .ico.w{background:var(--warn-soft)}
+  /* ---------- dropzone ---------- */
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+  .drop{
+    border:1.5px dashed #C9D6E8;border-radius:var(--r);padding:34px 24px;text-align:center;
+    transition:.22s;cursor:pointer;background:linear-gradient(180deg,#FBFCFE,#F7FAFE);
+  }
+  .drop:hover{border-color:#9DB5D8;background:#F8FBFF}
+  .drop.over{border-color:var(--accent);background:var(--accent-soft);transform:scale(1.005)}
+  .drop b{display:block;font-size:14px;margin-bottom:4px}
+  .drop span{color:var(--mute);font-size:12.5px}
+  .drop .btns{margin-top:16px;display:flex;gap:10px;justify-content:center}
+  /* 不用 hidden 属性：某些沙箱环境会因此拒绝 click()，改用可参与事件的隐藏方式 */
+  .hidden-input{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;margin:0}
+  .btn{
+    border:1px solid var(--line);background:var(--card);color:var(--ink);
+    padding:9px 16px;border-radius:10px;font-size:13px;cursor:pointer;font-family:inherit;
+    transition:.2s;display:inline-flex;align-items:center;gap:7px;
+  }
+  .btn:hover{border-color:#B9C9DF;box-shadow:0 4px 14px rgba(22,32,46,.07);transform:translateY(-1px)}
+  .btn.primary{background:linear-gradient(135deg,#3866BE,#2F5597);color:#fff;border:none;box-shadow:0 6px 18px rgba(47,85,151,.26)}
+  .btn.primary:hover{box-shadow:0 10px 26px rgba(47,85,151,.32)}
+  .btn.primary:disabled{opacity:.45;box-shadow:none;cursor:not-allowed;transform:none}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--sub)}
+  .btn.ghost:hover{background:#EFF3FA;color:var(--ink);box-shadow:none}
+  /* ---------- file chips ---------- */
+  .files{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{
+    display:flex;align-items:center;gap:8px;background:#F7F9FD;border:1px solid var(--line);
+    border-radius:9px;padding:6px 10px;font-size:12.5px;color:var(--sub);max-width:320px;
+    animation:pop .28s cubic-bezier(.16,1,.3,1);
+  }
+  .chip b{font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px}
+  .chip em{font-style:normal;color:var(--mute);font-size:11.5px}
+  .chip i{cursor:pointer;color:var(--mute);font-style:normal;padding:0 2px}
+  .chip i:hover{color:var(--warn)}
+  @keyframes pop{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
+  /* ---------- params ---------- */
+  .params{padding:18px 20px;display:none}
+  .params.show{display:block}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:14px 18px}
+  .field label{display:block;font-size:12px;color:var(--sub);margin-bottom:5px;font-weight:500}
+  .field input,.field select{
+    width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:9px;font-size:13px;
+    font-family:inherit;color:var(--ink);background:#FBFCFE;transition:.18s;
+  }
+  .field input:focus,.field select:focus{outline:none;border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(47,85,151,.12)}
+  .field .hint{font-size:11.5px;color:var(--mute);margin-top:4px}
+  .sw{display:flex;align-items:center;gap:9px;padding-top:20px}
+  .sw input{width:16px;height:16px;accent-color:var(--accent)}
+  .sw span{font-size:12.5px;color:var(--sub)}
+  /* ---------- run bar ---------- */
+  .runbar{display:flex;align-items:center;gap:14px;margin-top:16px}
+  .progress{flex:1;height:5px;border-radius:99px;background:#E7EDF7;overflow:hidden;opacity:0;transition:opacity .3s}
+  .progress.on{opacity:1}
+  .progress i{display:block;height:100%;width:35%;border-radius:99px;background:linear-gradient(90deg,#3B6BC4,#0E9C8B);
+    animation:sweep 1.15s ease-in-out infinite}
+  @keyframes sweep{0%{transform:translateX(-100%)}100%{transform:translateX(330%)}}
+  /* ---------- results ---------- */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+  .stat .k{font-size:12px;color:var(--mute)}
+  .stat .v{font-size:24px;font-weight:700;letter-spacing:-.4px;margin-top:2px;
+    background:linear-gradient(135deg,#22355A,#2F5597);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .stat .u{font-size:12px;color:var(--mute);margin-left:3px;font-weight:400}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+  .icard{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow);
+    transition:.28s cubic-bezier(.16,1,.3,1)}
+  .icard:hover{transform:translateY(-3px);box-shadow:var(--shadow-lift)}
+  .icard .im{height:158px;background:#0F1620;display:grid;place-items:center;overflow:hidden}
+  .icard .im img{width:100%;height:100%;object-fit:contain}
+  .icard .meta{padding:10px 12px}
+  .icard .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .icard .r{display:flex;gap:10px;margin-top:6px;font-size:11.5px;color:var(--sub);flex-wrap:wrap}
+  .icard .r b{color:var(--ink);font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  thead th{background:#F7F9FD;color:var(--sub);font-weight:600;font-size:12px;position:sticky;top:0;z-index:1}
+  tbody tr:hover{background:#FBFCFE}
+  .tw{max-height:420px;overflow:auto;border-radius:var(--r);border:1px solid var(--line);background:var(--card)}
+  .steps{padding:14px 18px;font-size:12.5px;color:var(--sub);display:none}
+  .steps.show{display:block}
+  .steps ol{margin:8px 0 0;padding-left:20px}
+  .steps li{margin-bottom:5px}
+  details summary{cursor:pointer;font-size:12.5px;color:var(--accent);padding:10px 18px;outline:none;user-select:none}
+  /* ---------- footer bar ---------- */
+  .dock{
+    position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.86);
+    backdrop-filter:blur(14px) saturate(180%);border-top:1px solid var(--line);
+    padding:12px 28px;display:flex;align-items:center;gap:14px;z-index:50;
+  }
+  .dock .inner{max-width:1180px;margin:0 auto;width:100%;display:flex;align-items:center;gap:12px}
+  .dock .txt{font-size:12.5px;color:var(--sub)}
+  .done-chips{display:flex;gap:8px;flex-wrap:wrap}
+  .dchip{display:flex;align-items:center;gap:7px;background:var(--teal-soft);color:var(--ok);
+    border-radius:999px;padding:5px 12px;font-size:12px;font-weight:500}
+  .dchip i{cursor:pointer;font-style:normal;opacity:.6}
+  .dchip i:hover{opacity:1}
+  .empty{color:var(--mute);font-size:13px;text-align:center;padding:34px 0}
+  .toast{
+    position:fixed;left:50%;bottom:88px;transform:translate(-50%,20px);background:#16202E;color:#fff;
+    padding:11px 18px;border-radius:11px;font-size:13px;opacity:0;pointer-events:none;transition:.3s;z-index:99;
+    box-shadow:0 12px 32px rgba(22,32,46,.28);
+  }
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .toast.err{background:#9B2C2C}
+  @media(max-width:820px){
+    .assays{grid-template-columns:1fr}
+    .wrap{padding:22px 16px 0}
+    .dock{padding:10px 16px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <circle cx="8" cy="8" r="3.2" stroke="#fff" stroke-width="1.6"/>
+        <circle cx="16.4" cy="9.4" r="2.2" stroke="#fff" stroke-width="1.6" opacity=".85"/>
+        <circle cx="10" cy="16.4" r="2.6" stroke="#fff" stroke-width="1.6" opacity=".7"/>
+        <circle cx="17" cy="16.6" r="1.5" fill="#fff" opacity=".8"/>
+      </svg>
+    </div>
+    <div>
+      <h1>CellAssay 细胞图像定量</h1>
+      <div class="sub">按 ImageJ 标准流程自动计数与测量 · 输出 Excel 汇总报告</div>
+    </div>
+    <div class="badge" id="connBadge"><span class="dot"></span><span class="conn-text">正在连接本地服务…</span></div>
+  </header>
+
+  <div id="envWarn" style="display:none;margin:0 0 16px;padding:11px 15px;border-radius:12px;background:#FFF1E7;color:#C2410C;font-size:13px;line-height:1.6;border:1px solid #F6D3BC"></div>
+
+  <div class="sec">
+    <div class="sec-head"><div class="step">1</div><div class="sec-title">选择实验类型</div>
+      <div class="sec-hint">同一批图片应属于同一实验类型</div></div>
+    <div class="assays" id="assays">
+      <div class="assay on" data-assay="transwell">
+        <div class="tick"><svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="ico"><svg width="19" height="19" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="8" r="3" stroke="#2F5597" stroke-width="1.7"/><circle cx="16" cy="10" r="2.4" stroke="#2F5597" stroke-width="1.7"/><circle cx="10" cy="16.5" r="2.8" stroke="#2F5597" stroke-width="1.7"/></svg></div>
+        <h3>Transwell 迁移/侵袭</h3>
+        <p>结晶紫染色细胞计数、面积、覆盖率</p>
+      </div>
+      <div class="assay" data-assay="scratch">
+        <div class="tick"><svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="ico t"><svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M3 9h18M3 15h18" stroke="#0E9C8B" stroke-width="1.8" stroke-linecap="round"/><path d="M7 3v4M17 3v4M7 17v4M17 17v4" stroke="#0E9C8B" stroke-width="1.5" stroke-linecap="round" opacity=".55"/></svg></div>
+        <h3>划痕愈合</h3>
+        <p>0h/24h 配对，划痕面积与迁移率</p>
+      </div>
+      <div class="assay" data-assay="colony">
+        <div class="tick"><svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="ico w"><svg width="19" height="19" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="9" r="4.2" stroke="#C2410C" stroke-width="1.7"/><circle cx="16.5" cy="14" r="3" stroke="#C2410C" stroke-width="1.7"/><circle cx="7.5" cy="16.5" r="2.2" fill="#C2410C" opacity=".22"/></svg></div>
+        <h3>克隆形成</h3>
+        <p>克隆计数、面积分级、克隆形成率</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head"><div class="step">2</div><div class="sec-title">上传图像</div>
+      <div class="sec-hint" id="fileHint">支持 jpg / png / tif / bmp，可多选或整文件夹导入</div></div>
+    <div class="drop" id="drop">
+      <b>把图片拖到这里，或点击选择</b>
+      <span>划痕实验请把 0h 与 24h 一起上传，文件名中带上时间点（如 A549_0h.jpg / A549_24h.jpg）</span>
+      <div class="btns">
+        <button class="btn" id="pick">选择图片</button>
+        <button class="btn" id="pickDir">选择文件夹</button>
+        <button class="btn ghost" id="clearFiles">清空</button>
+      </div>
+      <input type="file" id="fileInput" accept="image/*" multiple class="hidden-input">
+      <input type="file" id="dirInput" webkitdirectory directory multiple class="hidden-input">
+    </div>
+    <div class="files" id="files"></div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head"><div class="step">3</div><div class="sec-title">分析参数</div>
+      <div class="sec-hint">默认值即 ImageJ 通用设置，可随时调整后重跑</div></div>
+    <div class="panel">
+      <details open>
+        <summary>展开 / 收起参数</summary>
+        <div class="params show" id="params"></div>
+      </details>
+      <div class="runbar" style="padding:0 20px 18px">
+        <button class="btn primary" id="run">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 4l14 8-14 8V4z" fill="#fff"/></svg>
+          开始分析
+        </button>
+        <div class="progress" id="prog"><i></i></div>
+        <div class="txt" id="runTxt" style="font-size:12.5px;color:var(--mute)"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec" id="resultSec" style="display:none">
+    <div class="sec-head"><div class="step">4</div><div class="sec-title">分析结果</div>
+      <div class="sec-hint" id="resHint"></div></div>
+    <div id="tunerBox" style="margin:0 20px 14px;display:none"></div>
+    <div class="stats" id="stats"></div>
+    <div class="cards" id="cards"></div>
+    <div style="height:16px"></div>
+    <div class="panel">
+      <details><summary>逐图明细数据</summary><div id="tableWrap"></div></details>
+      <details><summary>对应 ImageJ 操作步骤</summary><div class="steps show" id="steps"></div></details>
+    </div>
+  </div>
+</div>
+
+<div class="dock">
+  <div class="inner">
+    <div class="done-chips" id="doneChips"></div>
+    <div style="flex:1"></div>
+    <div class="txt" id="dockTxt">尚未生成报告</div>
+    <button class="btn primary" id="report" disabled>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 19h16" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      生成汇总 Excel
+    </button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const ASSAY_META = {
+  transwell:{name:'Transwell 迁移/侵袭',
+    stats:['细胞数（个）','平均细胞面积','细胞覆盖率(%)'],
+    cols:['细胞数（个）','平均细胞面积','中位细胞面积','细胞覆盖率(%)','平均圆度','阈值']},
+  scratch:{name:'划痕愈合',
+    stats:['划痕面积(px²)','平均宽度','迁移率(%)','迁移速率'],
+    cols:['时间点(h)','划痕面积(px²)','平均宽度','最大宽度','迁移率(%)','迁移速率','阈值']},
+  colony:{name:'克隆形成',
+    stats:['克隆数（个）','平均克隆面积','克隆覆盖率(%)','克隆形成率(%)'],
+    cols:['克隆数（个）','平均克隆面积','中位克隆面积','克隆覆盖率(%)','微克隆(<0.1mm²)','阈值']}
+};
+const UNIT = {'细胞数（个）':'个','克隆数（个）':'个','平均细胞面积':'μm²','中位细胞面积':'μm²',
+  '细胞覆盖率(%)':'%','克隆覆盖率(%)':'%','平均克隆面积':'μm²','中位克隆面积':'μm²','最大克隆面积':'μm²',
+  '划痕面积':'μm²','划痕面积(px²)':'px²','平均宽度':'μm','最大宽度':'μm','迁移率(%)':'%',
+  '迁移速率':'μm/h','阈值':''};
+
+let cur = 'transwell';
+let files = [];
+let done = {};        // assay -> result
+
+const $ = s => document.querySelector(s);
+const el = (t,c,h)=>{const e=document.createElement(t); if(c)e.className=c; if(h!=null)e.innerHTML=h; return e;};
+
+/* ---------------- 实验选择 ---------------- */
+document.querySelectorAll('.assay').forEach(node=>{
+  node.addEventListener('click',()=>{
+    cur = node.dataset.assay;
+    document.querySelectorAll('.assay').forEach(n=>n.classList.toggle('on', n===node));
+    files = [];
+    renderFiles();
+    renderParams();
+    $('#resultSec').style.display = done[cur] ? 'block' : 'none';
+    if(done[cur]) renderResult(done[cur]);
+    $('#fileHint').textContent = cur==='scratch'
+      ? '划痕：需同一组的上机图片，文件名含 0h / 24h 时间点'
+      : '支持 jpg / png / tif / bmp，可多选或整文件夹导入';
+  });
+});
+
+/* ---------------- 参数面板 ---------------- */
+function field(id,label,val,step,hint){
+  return `<div class="field"><label>${label}</label>
+    <input id="${id}" type="number" step="${step||'any'}" value="${val}">
+    ${hint?`<div class="hint">${hint}</div>`:''}</div>`;
+}
+
+function renderParams(){
+  const p = $('#params');
+  const common = field('scale','标尺 μm / pixel',1,'0.0001','未标定时填 1，面积单位为 px²')
+    + field('threshold_delta','阈值微调 Δ',0,'1','正数收紧（前景变少）、负数放宽；对手动/标定阈值生效，自动阈值不起作用');
+  const pre = field('bg_radius','背景扣除半径 (px)',0,'10','0 = 不做；光照不均时填 50-200');
+  const thr = `<div class="field"><label>阈值方式（ImageJ）</label>
+      <select id="threshold_method">
+        <option value="Otsu">Otsu</option>
+        <option value="Default" selected>Default（推荐）</option>
+        <option value="Triangle">Triangle</option>
+        <option value="Li">Li</option>
+        <option value="Yen">Yen</option>
+        <option value="Mean">Mean</option>
+        <option value="IsoData">IsoData</option>
+        <option value="MinError">MinError</option>
+        <option value="Percentile">Percentile</option>
+      </select><div class="hint">仅在固定阈值为 -1 且该图无标定记录时生效</div></div>
+    <div class="field"><label>固定阈值（0-255）</label>
+      <input id="fixed_threshold" type="text" value="-1">
+      <div class="hint">-1 = 优先用标定阈值，无标定才自动（默认）；填 0-255 = 手动指定</div></div>`;
+
+  if(cur==='transwell'){
+    p.innerHTML = `<div class="grid">${common}
+      ${pre}
+      ${field('min_area_px','最小颗粒面积 (px²)',2200,'100','与 ImageJ size 下限同单位；参考流程为 2200')}
+      ${thr}
+      <div class="sw"><input type="checkbox" id="exclude_edges" checked><span>排除边缘细胞</span></div>
+    </div>`;
+  }else if(cur==='scratch'){
+    p.innerHTML = `<div class="grid">${common}
+      ${pre}
+      ${thr}
+    </div>`;
+  }else{
+    p.innerHTML = `<div class="grid">${common}
+      ${field('well_diameter_mm','培养孔直径 (mm)',34.8,'0.1','整孔拍摄必填；6孔板=34.8，12孔=22.1，24孔=15.6')}
+      ${pre}
+      ${field('min_area_px','最小克隆面积 (px²)',0,'100','0 = 不过滤')}
+      ${field('seeded_cells','接种细胞数',0,'1','用于计算克隆形成率，0=不计算')}
+      ${thr}
+      <div class="sw"><input type="checkbox" id="exclude_edges" checked><span>排除边缘克隆</span></div>
+    </div>`;
+  }
+}
+renderParams();
+
+/* ---------------- 文件 ---------------- */
+const drop = $('#drop');
+
+/* 预览面板沙箱会拦截文件对话框，提前说明并给出新窗口入口 */
+const inFrame = (()=>{ try{ return window.self !== window.top; }catch(_){ return true; } })();
+if(inFrame){
+  const w = $('#envWarn');
+  if(w){
+    w.style.display = 'block';
+    w.innerHTML = '当前页面嵌在预览面板中，浏览器的「选择图片 / 选择文件夹」对话框可能被拦截。'
+      + '<a href="#" id="openWin" style="color:inherit;font-weight:600;margin-left:4px;text-decoration:underline">在新窗口打开</a>'
+      + '，或直接把图片（文件夹）拖到下方虚线框。';
+    const a = $('#openWin');
+    if(a) a.onclick = ev=>{ ev.preventDefault(); window.open(location.href, '_blank', 'noopener'); };
+  }
+}
+
+function pickFiles(){
+  const fi = $('#fileInput');
+  if(!fi){ toast('当前环境不支持文件选择，请直接把图片拖进虚线框', true); return; }
+  fi.value = '';
+  fi.click();
+}
+
+/* 选择文件夹：优先 File System Access API，失败再降级到 webkitdirectory */
+async function pickDirectory(){
+  if(typeof window.showDirectoryPicker === 'function'){
+    try{
+      const handle = await window.showDirectoryPicker({ mode:'read' });
+      const out = [];
+      const walk = async dir=>{
+        for await(const entry of dir.values()){
+          if(entry.kind === 'file'){
+            try{ out.push(await entry.getFile()); }catch(_){}
+          }else if(entry.kind === 'directory'){
+            await walk(entry);
+          }
+        }
+      };
+      await walk(handle);
+      if(out.length){ addFiles(out); return; }
+      toast('这个文件夹里没有可识别的图片');
+      return;
+    }catch(err){
+      if(err && err.name === 'AbortError') return;        // 用户主动取消
+      console.warn('showDirectoryPicker 不可用，降级到 input：', err);
+    }
+  }
+  const di = $('#dirInput');
+  if(!di){ toast('当前浏览器不支持选择文件夹，请直接把文件夹拖进虚线框', true); return; }
+  di.value = '';
+  di.click();
+}
+
+$('#pick').onclick = e=>{ e.stopPropagation(); pickFiles(); };
+$('#pickDir').onclick = e=>{ e.stopPropagation(); pickDirectory(); };
+$('#clearFiles').onclick = e=>{ e.stopPropagation(); files=[]; renderFiles(); };
+drop.onclick = ()=>pickFiles();
+$('#fileInput').onchange = e=>{ addFiles(e.target.files); e.target.value=''; };
+$('#dirInput').onchange = e=>{ addFiles(e.target.files); e.target.value=''; };
+
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+drop.addEventListener('drop', async e=>{
+  const items = e.dataTransfer.items;
+  if(items && items.length && items[0].webkitGetAsEntry){
+    const out = [];
+    const walk = async entry => {
+      if(entry.isFile){ out.push(new Promise(res=>entry.file(f=>res(f)))); }
+      else if(entry.isDirectory){
+        const rd = entry.createReader();
+        const entries = await new Promise(res=>rd.readEntries(res));
+        for(const en of entries) await walk(en);
+      }
+    };
+    for(const it of items){ const en = it.webkitGetAsEntry(); if(en) await walk(en); }
+    addFiles(await Promise.all(out));
+  } else addFiles(e.dataTransfer.files);
+});
+
+function addFiles(list){
+  const ok = /\.(jpe?g|png|tiff?|bmp|webp)$/i;
+  for(const f of list){ if(ok.test(f.name)) files.push(f); }
+  files.sort((a,b)=>a.name.localeCompare(b.name, 'zh'));
+  renderFiles();
+}
+function renderFiles(){
+  const box = $('#files'); box.innerHTML='';
+  files.forEach((f,i)=>{
+    const c = el('div','chip',`<b title="${f.name}">${f.name}</b><em>${(f.size/1024/1024).toFixed(1)}MB</em><i>✕</i>`);
+    c.querySelector('i').onclick = ()=>{files.splice(i,1); renderFiles();};
+    box.appendChild(c);
+  });
+  $('#run').disabled = files.length===0;
+}
+
+/* ---------------- 分析 ---------------- */
+function toast(msg, err){
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast on' + (err?' err':'');
+  clearTimeout(t._t); t._t = setTimeout(()=>t.className='toast', 3200);
+}
+
+async function pingServer(){
+  const badge = $('#connBadge'), dot = badge.querySelector('.dot'), txt = badge.querySelector('.conn-text');
+  try{
+    const r = await fetch('/health', {cache:'no-store'});
+    if(!r.ok) throw new Error('bad');
+    const j = await r.json();
+    dot.style.background = 'var(--teal)';
+    dot.style.boxShadow = '0 0 0 4px var(--teal-soft)';
+    txt.textContent = j.imagej && j.imagej.ok
+      ? '服务已连接 · ImageJ 引擎就绪'
+      : '服务已连接 · Python 引擎';
+    return true;
+  }catch(e){
+    dot.style.background = '#C2410C';
+    dot.style.boxShadow = '0 0 0 4px #FFE9DB';
+    txt.textContent = '服务未连接 · 请双击运行 run.bat';
+    return false;
+  }
+}
+pingServer();
+setInterval(pingServer, 10000);
+
+const uploaded = {};
+$('#run').onclick = async ()=>{
+  const reuse = !files.length && uploaded[cur];   // 已上传过：仅调参重算，不重复上传
+  if(!files.length && !reuse) return;
+  const fd = new FormData();
+  fd.append('assay', cur);
+  const put = (id, key) => { const e = $('#'+id); if(e && e.value!=='') fd.append(key||id, e.value); };
+  put('scale'); put('threshold_delta');
+  put('bg_radius'); put('sigma'); put('min_area_px'); put('min_area_um2'); put('min_circ');
+  put('seeded_cells'); put('polarity'); put('min_fill'); put('split_px');
+  put('k_sigma'); put('well_diameter_mm'); put('threshold_method'); put('fixed_threshold');
+  if($('#well_diameter_mm')) fd.append('threshold_mode','robust');
+  if($('#exclude_edges')) fd.append('exclude_edges', $('#exclude_edges').checked ? '1':'0');
+  if(!reuse) files.forEach(f=>fd.append('files', f, f.name));
+
+  $('#run').disabled = true;
+  $('#prog').classList.add('on');
+  const t0 = performance.now();
+  const timer = setInterval(()=>{$('#runTxt').textContent = `处理中 ${((performance.now()-t0)/1000).toFixed(1)}s · ${reuse?'调参重算':files.length+' 张'}`;}, 100);
+
+  try{
+    const res = await fetch(reuse ? '/api/reanalyze' : '/api/analyze', {method:'POST', body:fd});
+    const raw = await res.text();
+    let data;
+    try{ data = JSON.parse(raw); }
+    catch{ throw new Error(`服务返回了非 JSON 响应（HTTP ${res.status}）`); }
+    if(!res.ok) throw new Error(data.error || `分析失败（HTTP ${res.status}）`);
+    done[cur] = data;
+    uploaded[cur] = true;
+    if(!reuse){
+      files = []; renderFiles();
+      $('#fileHint').textContent = `已上传 ${data.rows.length} 张 · 改参数后点「开始分析」即可重算，重新选图则替换`;
+    }
+    renderResult(data);
+    refreshDock();
+    toast(`完成：${data.ok} 张成功${data.failed?`，${data.failed} 张失败`:''}${data.engine==='imagej'?' · ImageJ 引擎':''}`);
+  }catch(err){
+    const netErr = (err instanceof TypeError) || /failed to fetch|networkerror|load failed/i.test(err.message||'');
+    if(netErr){
+      toast('无法连接本地服务 → 请确认 run.bat 窗口还在运行，然后刷新页面', true);
+      pingServer();
+    }else{
+      toast(err.message || '请求失败', true);
+    }
+  }finally{
+    clearInterval(timer);
+    $('#prog').classList.remove('on');
+    $('#runTxt').textContent = '';
+    $('#run').disabled = false;
+  }
+};
+
+/* ---------------- 结果渲染 ---------------- */
+function fmt(v){
+  if(v===null || v===undefined || v==='') return '—';
+  if(typeof v==='number') return Math.abs(v)>=1000 ? v.toFixed(0) : (Math.abs(v)>=10? v.toFixed(2): v.toFixed(3));
+  return v;
+}
+let tunerTimer = null;
+function renderTuner(d){
+  const box = $('#tunerBox'); if(!box) return;
+  const valid = d.rows.filter(r=>!r.error);
+  if(!valid.length){ box.style.display='none'; return; }
+  const t0 = Math.round(valid[0].metrics['阈值'] || 128);
+  const unit = d.assay==='scratch' ? 'px²' : '个';
+  box.style.display = 'block';
+  box.innerHTML = `<div class="panel" style="padding:14px 16px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b style="font-size:13px">阈值试算</b>
+      <select id="tunerFile">${valid.map((r,i)=>`<option value="${i}">${r.filename}</option>`).join('')}</select>
+      <input type="range" id="tunerRange" min="0" max="255" value="${t0}" style="flex:1;min-width:180px">
+      <span id="tunerVal" style="font-variant-numeric:tabular-nums;font-weight:600;min-width:28px">${t0}</span>
+      <span id="tunerRes" style="color:var(--mute);font-size:13px">—</span>
+      <button class="btn" id="tunerSave">保存此阈值</button>
+    </div>
+    <div style="font-size:12px;color:var(--mute);margin-top:6px">
+      拖动滑块看分割图与数值，对上手算结果后点「保存此阈值」，此后同名文件自动套用。
+    </div>
+    <img id="tunerImg" style="max-width:100%;border-radius:10px;margin-top:10px;display:none">
+  </div>`;
+  const range = $('#tunerRange');
+  range.oninput = ()=>{ $('#tunerVal').textContent = range.value;
+    clearTimeout(tunerTimer); tunerTimer = setTimeout(()=>tunerPreview(d, unit), 380); };
+  $('#tunerFile').onchange = ()=>tunerPreview(d, unit);
+  $('#tunerSave').onclick = ()=>tunerSave(d);
+  tunerPreview(d, unit);
+}
+async function tunerPreview(d, unit){
+  const idx = $('#tunerFile').value, t = $('#tunerRange').value;
+  const fd = new FormData();
+  fd.append('assay', d.assay); fd.append('index', idx); fd.append('threshold', t);
+  const put=(id,key)=>{const e=$('#'+id); if(e&&e.value!=='') fd.append(key||id,e.value);};
+  put('scale'); put('min_area_px'); put('well_diameter_mm'); put('min_circ');
+  $('#tunerRes').textContent = '试算中…';
+  try{
+    const res = await fetch('/api/preview', {method:'POST', body:fd});
+    const r = await res.json();
+    if(!res.ok) throw new Error(r.error || '试算失败');
+    $('#tunerRes').innerHTML = `阈值 <b>${r.threshold}</b> → <b style="color:var(--ink)">${r.count}</b> ${unit}`;
+    const img = $('#tunerImg');
+    if(r.overlay){ img.src = r.overlay + '?t=' + Date.now(); img.style.display='block'; }
+  }catch(e){ $('#tunerRes').textContent = '试算失败：' + e.message; }
+}
+async function tunerSave(d){
+  const sel = $('#tunerFile');
+  const name = sel.selectedOptions[0].textContent;
+  const t = +$('#tunerRange').value;
+  try{
+    const res = await fetch('/api/save_threshold', {method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({assay: d.assay, items: {[name]: t}})});
+    const r = await res.json();
+    if(!res.ok) throw new Error(r.error || '保存失败');
+    toast(`已固定：${name} → 阈值 ${t}`);
+  }catch(e){ toast(e.message, true); }
+}
+
+function renderResult(d){
+  renderTuner(d);
+  const meta = ASSAY_META[d.assay];
+  $('#resultSec').style.display='block';
+  $('#resHint').textContent = `${meta.name} · ${d.ok} 张有效 / 共 ${d.rows.length} 张 · 批号 ${d.batch_id}`
+    + (d.engine==='imagej' ? ' · ImageJ 引擎' : ' · Python 引擎');
+
+  const valid = d.rows.filter(r=>!r.error);
+  const box = $('#stats'); box.innerHTML='';
+  const stats = [{k:'有效图像', v:d.ok, u:'张'}];
+  meta.stats.forEach(m=>{
+    const arr = valid.map(r=>r.metrics[m]).filter(v=>v!==undefined && v!==null && !isNaN(v));
+    if(arr.length) stats.push({k:m, v:(arr.reduce((a,b)=>a+b,0)/arr.length), u:UNIT[m]||''});
+  });
+  stats.forEach(s=>{
+    box.appendChild(el('div','stat',`<div class="k">${s.k}</div><div class="v">${fmt(s.v)}<span class="u">${s.u}</span></div>`));
+  });
+
+  const cards = $('#cards'); cards.innerHTML='';
+  valid.forEach(r=>{
+    const m = r.metrics;
+    const main = meta.stats.slice(0,3).map(k=>`<span>${k.replace(/（.*?）/,'').replace(/\(.*?\)/,'')} <b>${fmt(m[k])}</b></span>`).join('');
+    const time = (r.time_h!==null && r.time_h!==undefined) ? `<span class="badge" style="margin:0;padding:2px 8px;font-size:11px">${r.time_h}h</span>`:'';
+    const c = el('div','icard',`
+      <div class="im"><img src="${r.overlay}" alt=""></div>
+      <div class="meta">
+        <div class="nm" title="${r.filename}">${r.filename} ${time}</div>
+        <div class="r">${main}</div>
+      </div>`);
+    cards.appendChild(c);
+  });
+
+  const keys = meta.cols.filter(k=>k==='时间点(h)' || valid.some(r=>r.metrics[k]!==undefined));
+  let html = '<div class="tw"><table><thead><tr><th>文件名</th><th>分组</th>'
+    + keys.map(k=>`<th>${k}${UNIT[k]?' ('+UNIT[k]+')':''}</th>`).join('') + '</tr></thead><tbody>';
+  d.rows.forEach(r=>{
+    if(r.error){
+      html += `<tr><td>${r.filename}</td><td colspan="${keys.length+1}" style="text-align:left;color:#C2410C">${r.error}</td></tr>`;
+      return;
+    }
+    html += `<tr><td>${r.filename}</td><td>${r.group}</td>`
+      + keys.map(k=>{
+          if(k==='时间点(h)') return `<td>${(r.time_h===null||r.time_h===undefined)?'—':r.time_h}</td>`;
+          return `<td>${fmt(r.metrics[k])}</td>`;
+        }).join('') + '</tr>';
+  });
+  html += '</tbody></table></div>';
+  $('#tableWrap').innerHTML = html;
+  $('#steps').innerHTML = '<ol>' + (d.steps||[]).map(s=>`<li>${s}</li>`).join('') + '</ol>';
+  $('#resultSec').scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+/* ---------------- 底部报告 ---------------- */
+function refreshDock(){
+  const box = $('#doneChips'); box.innerHTML='';
+  const keys = Object.keys(done);
+  keys.forEach(k=>{
+    const c = el('div','dchip',`<svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M4 12.5l5 5L20 6.5" stroke="#177E5C" stroke-width="3" stroke-linecap="round"/></svg> ${ASSAY_META[k].name} · ${done[k].ok}张 <i title="移除">✕</i>`);
+    c.querySelector('i').onclick = ()=>{ delete done[k]; refreshDock(); if(cur===k) $('#resultSec').style.display='none'; };
+    box.appendChild(c);
+  });
+  $('#report').disabled = keys.length===0;
+  $('#dockTxt').textContent = keys.length ? `已就绪 ${keys.length} 项实验，可生成汇总文档` : '尚未生成报告';
+}
+
+$('#report').onclick = async ()=>{
+  const btns = $('#report');
+  btns.disabled = true;
+  try{
+    const res = await fetch('/api/report', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({assays:Object.keys(done)})});
+    if(!res.ok){
+      const txt = await res.text();
+      let msg = '生成失败';
+      try{ msg = JSON.parse(txt).error || msg; }catch(e){}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const cd = res.headers.get('Content-Disposition')||'';
+    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+    const name = m ? decodeURIComponent(m[1]) : '细胞实验结果汇总.xlsx';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+    toast('报告已生成并开始下载');
+  }catch(e){
+    const netErr = (e instanceof TypeError) || /failed to fetch|networkerror|load failed/i.test(e.message||'');
+    if(netErr){ toast('无法连接本地服务 → 请确认 run.bat 仍在运行', true); pingServer(); }
+    else toast(e.message, true);
+  }finally{ btns.disabled = false; }
+};
+
+renderFiles();
+</script>
+</body>
+</html>
