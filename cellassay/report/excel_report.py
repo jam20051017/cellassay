@@ -127,13 +127,13 @@ def _sheet_scratch(wb: Workbook, b: dict) -> None:
 def _sheet_colony(wb: Workbook, b: dict) -> None:
     ws = wb.create_sheet("克隆 统计")
     ws.sheet_view.showGridLines = False
-    _put_head(ws, 1, ["序号", "个数"])
+    _put_head(ws, 1, ["文件名", "个数"])
 
     r = 2
-    for i, row in enumerate([x for x in b["rows"] if not x.get("error")], start=1):
-        _put_body(ws, r, [i, row["metrics"].get("克隆数（个）", 0)])
+    for row in [x for x in b["rows"] if not x.get("error")]:
+        _put_body(ws, r, [row.get("filename", ""), row["metrics"].get("克隆数（个）", 0)])
         r += 1
-    _autosize(ws, {1: 10, 2: 18})
+    _autosize(ws, {1: 26, 2: 18})
 
 
 # ---------------------------------------------------------------- 入口

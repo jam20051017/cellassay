@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title CellAssay 细胞图像定量 - 请勿关闭此窗口
+title CellAssay 科研工具箱 - 请勿关闭此窗口
 
 set "PY=C:\WB2\home\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
 if not exist "%PY%" set "PY=python"
 
 rem ---- 依赖自检：齐全则完全不联网 ----
-"%PY%" -c "import cv2, skimage, flask, openpyxl, PIL" 2>nul
+"%PY%" -c "import cv2, skimage, flask, openpyxl, PIL, fastapi, uvicorn, reportlab, multipart" 2>nul
 if errorlevel 1 (
   echo.
   echo [提示] 缺少 Python 依赖，需要联网安装一次（之后可完全离线运行）。
@@ -43,7 +43,7 @@ echo   停止服务：按 Ctrl+C，或在窗口内直接关闭。
 echo ============================================================
 echo.
 
-"%PY%" -m cellassay.app
+"%PY%" -m cellassay.launcher
 echo.
 echo 服务已退出。若上方有报错，请截图发我。
 pause

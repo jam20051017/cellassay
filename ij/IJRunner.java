@@ -2,6 +2,7 @@ import ij.*;
 import ij.process.*;
 import ij.plugin.filter.ParticleAnalyzer;
 import ij.plugin.filter.EDM;
+import ij.plugin.filter.Filler;
 import ij.plugin.filter.GaussianBlur;
 import ij.plugin.filter.RankFilters;
 import ij.plugin.filter.BackgroundSubtracter;
@@ -33,32 +34,11 @@ public class IJRunner {
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
-    /** Process > Binary > Fill Holes：从边界洪泛背景，未被访问的 0 即孔洞。 */
+    /** Process > Binary > Fill Holes：直接调 ImageJ 原生 Filler（不自行实现）。 */
     static void fillHoles(ByteProcessor bp) {
-        int w = bp.getWidth(), h = bp.getHeight();
-        byte[] px = (byte[]) bp.getPixels();
-        boolean[] seen = new boolean[w * h];
-        ArrayDeque<Integer> q = new ArrayDeque<>();
-        for (int x = 0; x < w; x++) {
-            if (px[x] == 0) q.add(x);
-            if (px[(h - 1) * w + x] == 0) q.add((h - 1) * w + x);
-        }
-        for (int y = 0; y < h; y++) {
-            if (px[y * w] == 0) q.add(y * w);
-            if (px[y * w + w - 1] == 0) q.add(y * w + w - 1);
-        }
-        while (!q.isEmpty()) {
-            int i = q.poll();
-            if (seen[i]) continue;
-            seen[i] = true;
-            int x = i % w, y = i / w;
-            if (x > 0 && px[i - 1] == 0 && !seen[i - 1]) q.add(i - 1);
-            if (x < w - 1 && px[i + 1] == 0 && !seen[i + 1]) q.add(i + 1);
-            if (y > 0 && px[i - w] == 0 && !seen[i - w]) q.add(i - w);
-            if (y < h - 1 && px[i + w] == 0 && !seen[i + w]) q.add(i + w);
-        }
-        for (int i = 0; i < px.length; i++)
-            if (px[i] == 0 && !seen[i]) px[i] = (byte) 255;
+        Filler fl = new Filler();
+        fl.setup("", new ImagePlus("m", bp));
+        fl.run(bp);
     }
 
     static String num(double v) {
@@ -142,7 +122,7 @@ public class IJRunner {
         double blur = Double.parseDouble(opt.getOrDefault("blur", "0"));
         int median = Integer.parseInt(opt.getOrDefault("median", "0"));
         double bg = Double.parseDouble(opt.getOrDefault("bg", "0"));
-        double tf = Double.parseDouble(opt.getOrDefault("tf", "-1"));   // <0 表示不用浮点阈值
+        int delta = Integer.parseInt(opt.getOrDefault("delta", "0"));   // 自动阈值偏移（手调松紧）
         int overlayMax = Integer.parseInt(opt.getOrDefault("overlayMax", "1600"));
         String scan = opt.getOrDefault("scan", "");
         int ts = 0, te = 0, tstep = 1;
@@ -187,34 +167,18 @@ public class IJRunner {
                 double iodAll = 0, iodFg = 0;
                 ByteProcessor bin;
 
-                if (tf >= 0) {
-                    // 浮点灰度阈值：灰度公式与 ImageJ 的 RGB→8-bit 完全一致
-                    // （(77r+151g+28b)/256，与 ImageJ 的 RGB→8-bit 同一权重），
-                    // 只是不做取整，最小步长 1/256 个灰阶，阈值可以取到小数。
-                    // 8-bit 每差 1 个灰阶划痕面积就差 6%~7%，整数阈值无法对准参考值。
-                    int[] rgb = (int[]) ((ColorProcessor) orig.convertToRGB()).getPixels();
-                    byte[] px = new byte[w * h];
-                    for (int i = 0; i < w * h; i++) {
-                        int v = rgb[i];
-                        int r = (v >> 16) & 0xff, g = (v >> 8) & 0xff, b = v & 0xff;
-                        double gray = (77 * r + 151 * g + 28 * b) / 256.0;
-                        boolean on = dark ? (gray <= tf) : (gray >= tf);
-                        px[i] = (byte) (on ? 255 : 0);
-                        if (on) fg++;
-                        double d = 255 - gray;
-                        iodAll += d;
-                        if (on) iodFg += d;
-                    }
-                    bin = new ByteProcessor(w, h, px, null);
-                    t = (int) Math.round(tf);
+                // 阈值只能是 ImageJ 能产生的整数 0-255：
+                //   fixed >= 0  → 用户/界面指定
+                //   fixed == -1 → AutoThresholder 自动阈值
+                if (fixed >= 0) {
+                    t = fixed;
                 } else {
-                    if (fixed >= 0) {
-                        t = fixed;
-                    } else {
-                        int[] hist = ip.getHistogram();
-                        t = new AutoThresholder().getThreshold(
-                                AutoThresholder.Method.valueOf(method), hist);
-                    }
+                    int[] hist = ip.getHistogram();
+                    t = new AutoThresholder().getThreshold(
+                            AutoThresholder.Method.valueOf(method), hist);
+                    t = Math.max(0, Math.min(255, t + delta));   // 阈值微调 Δ
+                }
+                {
                     byte[] px = new byte[w * h];
                     for (int y = 0; y < h; y++) {
                         for (int x = 0; x < w; x++) {

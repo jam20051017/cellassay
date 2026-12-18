@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CellAssay · 细胞图像定量</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='9' fill='%232F5597'/><circle cx='9' cy='9' r='2.4' fill='%23fff'/><circle cx='15' cy='14' r='1.8' fill='%23fff'/></svg>">
 <style>
   :root{
     --bg:#F4F6FB; --card:#FFFFFF; --ink:#16202E; --sub:#5D6D82; --mute:#8B9AAC;
@@ -111,8 +112,13 @@
   .chip i:hover{color:var(--warn)}
   @keyframes pop{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:none}}
   /* ---------- params ---------- */
-  .params{padding:18px 20px;display:none}
+  .params{padding:0;display:none}
   .params.show{display:block}
+  .pgroup{padding:16px 20px 4px;border-top:1px dashed var(--line)}
+  .pgroup:first-child{border-top:0}
+  .pgroup-h{display:flex;align-items:baseline;gap:9px;margin-bottom:10px}
+  .pgroup-h b{font-size:12.5px;font-weight:650;color:var(--ink)}
+  .pgroup-h span{font-size:11.5px;color:var(--mute)}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:14px 18px}
   .field label{display:block;font-size:12px;color:var(--sub);margin-bottom:5px;font-weight:500}
   .field input,.field select{
@@ -121,9 +127,21 @@
   }
   .field input:focus,.field select:focus{outline:none;border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(47,85,151,.12)}
   .field .hint{font-size:11.5px;color:var(--mute);margin-top:4px}
+  .field.on input{border-color:var(--accent);background:#fff}
   .sw{display:flex;align-items:center;gap:9px;padding-top:20px}
   .sw input{width:16px;height:16px;accent-color:var(--accent)}
   .sw span{font-size:12.5px;color:var(--sub)}
+  /* ---------- try (参数试算) ---------- */
+  .trybar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:13px 20px;border-top:1px dashed var(--line);background:#FAFCFF}
+  .trybar b{font-size:12.5px}
+  .trybar select{max-width:260px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;
+    font-size:12.5px;font-family:inherit;color:var(--ink);background:#fff}
+  .tryres{font-size:12.5px;color:var(--mute);margin-left:auto;font-variant-numeric:tabular-nums}
+  .tryres b{font-size:14px;color:var(--accent)}
+  .tryout{padding:0 20px 14px;display:none;background:#FAFCFF}
+  .tryout.on{display:block}
+  .tryout img{width:100%;max-height:320px;object-fit:contain;background:#0F1620;border-radius:10px;margin-top:2px;cursor:zoom-in}
   /* ---------- run bar ---------- */
   .runbar{display:flex;align-items:center;gap:14px;margin-top:16px}
   .progress{flex:1;height:5px;border-radius:99px;background:#E7EDF7;overflow:hidden;opacity:0;transition:opacity .3s}
@@ -257,11 +275,21 @@
         <summary>展开 / 收起参数</summary>
         <div class="params show" id="params"></div>
       </details>
-      <div class="runbar" style="padding:0 20px 18px">
+      <div class="trybar" id="tryBar" style="display:none">
+        <b>参数试算</b>
+        <select id="tryFile"></select>
+        <button class="btn" id="tryBtn">按当前参数试算这张</button>
+        <span class="tryres" id="tryRes">先挑一张图，参数调好再跑整批</span>
+      </div>
+      <div class="tryout" id="tryOut"><a id="tryLink" target="_blank" rel="noopener"><img id="tryImg" alt="分割预览"></a>
+        <div style="font-size:11.5px;color:var(--mute);margin-top:6px">绿线 = ImageJ 识别出的颗粒轮廓；点图在新窗口看原尺寸</div>
+      </div>
+      <div class="runbar" style="padding:14px 20px 18px;border-top:1px dashed var(--line)">
         <button class="btn primary" id="run">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 4l14 8-14 8V4z" fill="#fff"/></svg>
           开始分析
         </button>
+        <button class="btn ghost" id="resetParams">恢复默认参数</button>
         <div class="progress" id="prog"><i></i></div>
         <div class="txt" id="runTxt" style="font-size:12.5px;color:var(--mute)"></div>
       </div>
@@ -336,63 +364,97 @@ document.querySelectorAll('.assay').forEach(node=>{
 });
 
 /* ---------------- 参数面板 ---------------- */
+const PARAM_IDS = ['scale','threshold_method','fixed_threshold','threshold_delta','bg_radius',
+  'sigma','median_radius','min_area_px','min_area_um2','max_area_px','max_area_um2',
+  'min_circ','max_circ','seeded_cells','well_diameter_mm'];
+const PARAM_CHECKS = ['dark_objects','watershed','fill_holes','exclude_edges'];
+
 function field(id,label,val,step,hint){
-  return `<div class="field"><label>${label}</label>
+  return `<div class="field"><label for="${id}">${label}</label>
     <input id="${id}" type="number" step="${step||'any'}" value="${val}">
     ${hint?`<div class="hint">${hint}</div>`:''}</div>`;
 }
+function sw(id,label,checked){
+  return `<div class="sw"><input type="checkbox" id="${id}" ${checked?'checked':''}><span>${label}</span></div>`;
+}
+const grp = (title,desc,body)=>`<div class="pgroup"><div class="pgroup-h"><b>${title}</b>` +
+  `<span>${desc||''}</span></div><div class="grid">${body}</div></div>`;
+
+const THR_SELECT = `<div class="field"><label for="threshold_method">阈值方式（AutoThresholder）</label>
+  <select id="threshold_method">
+   ${['Default','Otsu','Triangle','Li','Yen','Mean','IsoData','MinError','Percentile','Huang','Intermodes','MaxEntropy','Moments','Shanbhag','RenyiEntropy','Minimum']
+     .map(m=>`<option value="${m}"${m==='Default'?' selected':''}>${m}${m==='Default'?'（推荐）':''}</option>`).join('')}
+  </select><div class="hint">「固定阈值 = -1」时由 ImageJ 自己算；它就是 ImageJ Threshold 里的 Auto</div></div>`;
+
+const FIXED = field('fixed_threshold','固定阈值 0-255','-1','1',
+  '-1 = 交给 ImageJ 的 AutoThresholder（默认）；填 0-255 = 整批统一用这个整数阈值');
+const DELTA = field('threshold_delta','阈值微调 Δ',0,'1',
+  '自动阈值算完再叠加的整数偏移（ImageJ 无此项，仅用于按你的手调习惯微调）');
+const BG = field('bg_radius','背景扣除半径 (px)',0,'10','0 = 不做；光照不均填 50-200');
+const SIGMA = field('sigma','高斯模糊 σ',0,'0.1','0 = 不做；噪点多时填 1-2');
+const MEDIAN = field('median_radius','中值滤波半径 (px)',0,'1','0 = 不做；盐椒噪声填 1-2');
+const DARK = sw('dark_objects','前景比背景暗（ImageJ: Dark background）',true);
+
+const SIZE_MIN_PX = (v,hint)=>field('min_area_px','Size 下限 (px²)',v,'100',hint);
+const SIZE_MAX_PX = field('max_area_px','Size 上限 (px²)',0,'100','0 = 不限；用来剔掉整片背景/超大碎片');
+const SIZE_MIN_UM2 = field('min_area_um2','Size 下限 (μm²)',0,'100','按标尺换算；px² 填了就以 px² 为准');
+const SIZE_MAX_UM2 = field('max_area_um2','Size 上限 (μm²)',0,'100','0 = 不限；像素上限优先');
+const CIRC_MIN = field('min_circ','圆度下限',0,'0.05','0-1；克隆/细胞碎片多时试 0.2-0.5');
+const CIRC_MAX = field('max_circ','圆度上限',1,'0.05','1 = 不限');
+const WATERSHED = sw('watershed','分水岭拆分（粘连对象分开计数）',true);
+const HOLES = sw('fill_holes','填充孔洞',false);
+const EXCLUDE = sw('exclude_edges','排除接触图像边缘的颗粒',true);
+const SCALE = field('scale','标尺 μm / pixel',1,'0.0001','未标定填 1，面积单位按 px² 显示');
 
 function renderParams(){
   const p = $('#params');
-  const common = field('scale','标尺 μm / pixel',1,'0.0001','未标定时填 1，面积单位为 px²')
-    + field('threshold_delta','阈值微调 Δ',0,'1','正数收紧（前景变少）、负数放宽；对手动/标定阈值生效，自动阈值不起作用');
-  const pre = field('bg_radius','背景扣除半径 (px)',0,'10','0 = 不做；光照不均时填 50-200');
-  const thr = `<div class="field"><label>阈值方式（ImageJ）</label>
-      <select id="threshold_method">
-        <option value="Otsu">Otsu</option>
-        <option value="Default" selected>Default（推荐）</option>
-        <option value="Triangle">Triangle</option>
-        <option value="Li">Li</option>
-        <option value="Yen">Yen</option>
-        <option value="Mean">Mean</option>
-        <option value="IsoData">IsoData</option>
-        <option value="MinError">MinError</option>
-        <option value="Percentile">Percentile</option>
-      </select><div class="hint">仅在固定阈值为 -1 且该图无标定记录时生效</div></div>
-    <div class="field"><label>固定阈值（0-255）</label>
-      <input id="fixed_threshold" type="text" value="-1">
-      <div class="hint">-1 = 优先用标定阈值，无标定才自动（默认）；填 0-255 = 手动指定</div></div>`;
+  const thr = grp('分割 · 阈值与预处理','Image > Type > 8-bit → Threshold',
+    THR_SELECT + FIXED + DELTA + BG + SIGMA + MEDIAN + DARK);
 
   if(cur==='transwell'){
-    p.innerHTML = `<div class="grid">${common}
-      ${pre}
-      ${field('min_area_px','最小颗粒面积 (px²)',2200,'100','与 ImageJ size 下限同单位；参考流程为 2200')}
-      ${thr}
-      <div class="sw"><input type="checkbox" id="exclude_edges" checked><span>排除边缘细胞</span></div>
-    </div>`;
+    p.innerHTML = thr
+      + grp('颗粒筛选 · Size / 圆度','Analyze > Analyze Particles',
+          SIZE_MIN_PX(2200,'与 ImageJ Size 下限同单位；参考流程 2200')
+          + SIZE_MIN_UM2 + SIZE_MAX_PX + SIZE_MAX_UM2 + CIRC_MIN + CIRC_MAX
+          + WATERSHED + HOLES + EXCLUDE)
+      + grp('标定','面积换算用', SCALE);
   }else if(cur==='scratch'){
-    p.innerHTML = `<div class="grid">${common}
-      ${pre}
-      ${thr}
-    </div>`;
+    p.innerHTML = thr
+      + grp('主划痕带','只统计主划痕，面积按 Analyzing Particles 求和',
+          SIZE_MIN_PX(0,'0 = 自动（按图面积 0.02% 取，剔细胞间隙碎块）')
+          + field('max_area_px','主带上限 (px²)',0,'1000','0 = 不限；一般不用填'))
+      + grp('标定','面积换算用', SCALE);
   }else{
-    p.innerHTML = `<div class="grid">${common}
-      ${field('well_diameter_mm','培养孔直径 (mm)',34.8,'0.1','整孔拍摄必填；6孔板=34.8，12孔=22.1，24孔=15.6')}
-      ${pre}
-      ${field('min_area_px','最小克隆面积 (px²)',0,'100','0 = 不过滤')}
-      ${field('seeded_cells','接种细胞数',0,'1','用于计算克隆形成率，0=不计算')}
-      ${thr}
-      <div class="sw"><input type="checkbox" id="exclude_edges" checked><span>排除边缘克隆</span></div>
-    </div>`;
+    p.innerHTML = thr
+      + grp('颗粒筛选 · Size / 圆度','Analyze > Analyze Particles',
+          SIZE_MIN_PX(0,'0 = 不过滤；克隆常与下层 μm² 二选一')
+          + SIZE_MIN_UM2 + SIZE_MAX_PX + SIZE_MAX_UM2 + CIRC_MIN + CIRC_MAX
+          + WATERSHED + HOLES + EXCLUDE)
+      + grp('标定与计数','孔直径用于换算面积，接种数用于克隆形成率',
+          SCALE + field('well_diameter_mm','培养孔直径 (mm)',34.8,'0.1','整孔拍摄必填；6孔=34.8，12孔=22.1，24孔=15.6')
+          + field('seeded_cells','接种细胞数',0,'1','0 = 不计算克隆形成率'));
   }
 }
 renderParams();
 
+/* 统一的参数收集：所有入口（整批分析 / 参数试算 / 阈值试算）走同一份 */
+const manualThr = {};   // {assay: {文件名: 阈值}} —— 仅本次会话，不落盘、不影响下次
+function collectParams(fd, extra){
+  PARAM_IDS.forEach(id=>{const e=$('#'+id); if(e && e.value!=='') fd.append(id, e.value);});
+  PARAM_CHECKS.forEach(id=>{const e=$('#'+id); if(e) fd.append(id, e.checked?'1':'0');});
+  const mt = manualThr[cur];
+  if(mt && Object.keys(mt).length) fd.append('thresholds', JSON.stringify(mt));
+  if(extra) Object.keys(extra).forEach(k=>fd.append(k, extra[k]));
+}
+$('#resetParams').onclick = ()=>{ renderParams(); toast('已恢复该实验的默认参数'); };
+
 /* ---------------- 文件 ---------------- */
 const drop = $('#drop');
 
-/* 预览面板沙箱会拦截文件对话框，提前说明并给出新窗口入口 */
-const inFrame = (()=>{ try{ return window.self !== window.top; }catch(_){ return true; } })();
+/* 预览面板沙箱会拦截文件对话框，提前说明并给出新窗口入口；
+   门户（CellAssay 科研工具箱）里以 ?embed=1 嵌入时是正常 iframe，不需要提示 */
+const inFrame = (()=>{ try{ return window.self !== window.top; }catch(_){ return true; } })()
+  && !/[?&]embed=1(&|$)/.test(location.search);
 if(inFrame){
   const w = $('#envWarn');
   if(w){
@@ -472,6 +534,7 @@ function addFiles(list){
   const ok = /\.(jpe?g|png|tiff?|bmp|webp)$/i;
   for(const f of list){ if(ok.test(f.name)) files.push(f); }
   files.sort((a,b)=>a.name.localeCompare(b.name, 'zh'));
+  if(list.length) delete manualThr[cur];   // 换了新图：逐图阈值一并作废，避免旧值静默套到同名新图
   renderFiles();
 }
 function renderFiles(){
@@ -482,6 +545,16 @@ function renderFiles(){
     box.appendChild(c);
   });
   $('#run').disabled = files.length===0;
+
+  const bar = $('#tryBar'), sel = $('#tryFile');
+  if(bar) bar.style.display = files.length ? 'flex' : 'none';
+  if(sel){
+    const keep = sel.value;
+    sel.innerHTML = files.map((f,i)=>`<option value="${i}">${f.name}</option>`).join('');
+    if(keep && +keep < files.length) sel.value = keep;
+  }
+  const out = $('#tryOut');
+  if(out && !files.length){ out.classList.remove('on'); }
 }
 
 /* ---------------- 分析 ---------------- */
@@ -513,18 +586,44 @@ pingServer();
 setInterval(pingServer, 10000);
 
 const uploaded = {};
+$('#tryBtn').onclick = async ()=>{
+  if(!files.length) return;
+  const f = files[+$('#tryFile').value];
+  if(!f) return;
+  const fd = new FormData();
+  fd.append('assay', cur);
+  fd.append('file', f, f.name);
+  collectParams(fd);
+  $('#tryBtn').disabled = true;
+  $('#tryRes').textContent = '试算中…';
+  try{
+    const res = await fetch('/api/preview_file', {method:'POST', body:fd});
+    const r = await res.json();
+    if(!res.ok || !r.ok) throw new Error(r.error || '试算失败');
+    const pieces = [`阈值 <b>${r.threshold}</b>`];
+    if(r.unit === '面积(px²)') pieces.push(`划痕面积 <b>${r.area_px}</b> px²`);
+    else pieces.push(`计数 <b>${r.count}</b> 个`);
+    if(r.scale && Math.abs(r.scale - 1) > 1e-9) pieces.push(`标尺 ${(+r.scale).toFixed(3)} μm/px`);
+    $('#tryRes').innerHTML = pieces.join(' · ');
+    if(r.overlay){
+      const img = $('#tryImg');
+      img.src = r.overlay + '?t=' + Date.now();
+      $('#tryLink').href = r.overlay;
+      $('#tryOut').classList.add('on');
+    }
+  }catch(e){
+    $('#tryRes').textContent = '试算失败：' + (e.message || e);
+  }finally{
+    $('#tryBtn').disabled = false;
+  }
+};
+
 $('#run').onclick = async ()=>{
   const reuse = !files.length && uploaded[cur];   // 已上传过：仅调参重算，不重复上传
   if(!files.length && !reuse) return;
   const fd = new FormData();
   fd.append('assay', cur);
-  const put = (id, key) => { const e = $('#'+id); if(e && e.value!=='') fd.append(key||id, e.value); };
-  put('scale'); put('threshold_delta');
-  put('bg_radius'); put('sigma'); put('min_area_px'); put('min_area_um2'); put('min_circ');
-  put('seeded_cells'); put('polarity'); put('min_fill'); put('split_px');
-  put('k_sigma'); put('well_diameter_mm'); put('threshold_method'); put('fixed_threshold');
-  if($('#well_diameter_mm')) fd.append('threshold_mode','robust');
-  if($('#exclude_edges')) fd.append('exclude_edges', $('#exclude_edges').checked ? '1':'0');
+  collectParams(fd);
   if(!reuse) files.forEach(f=>fd.append('files', f, f.name));
 
   $('#run').disabled = true;
@@ -585,10 +684,12 @@ function renderTuner(d){
       <input type="range" id="tunerRange" min="0" max="255" value="${t0}" style="flex:1;min-width:180px">
       <span id="tunerVal" style="font-variant-numeric:tabular-nums;font-weight:600;min-width:28px">${t0}</span>
       <span id="tunerRes" style="color:var(--mute);font-size:13px">—</span>
-      <button class="btn" id="tunerSave">保存此阈值</button>
+      <button class="btn" id="tunerSave">按此阈值重算</button>
+      <button class="btn" id="tunerClear" style="display:none">清空逐图阈值</button>
     </div>
     <div style="font-size:12px;color:var(--mute);margin-top:6px">
-      拖动滑块看分割图与数值，对上手算结果后点「保存此阈值」，此后同名文件自动套用。
+      拖动滑块看分割图与数值，对上手算结果后点「按此阈值重算」——只对这批图生效，
+      与你在 ImageJ 里手动拖阈值一一对应，不会写进文件、也不影响以后的新图。
     </div>
     <img id="tunerImg" style="max-width:100%;border-radius:10px;margin-top:10px;display:none">
   </div>`;
@@ -597,20 +698,27 @@ function renderTuner(d){
     clearTimeout(tunerTimer); tunerTimer = setTimeout(()=>tunerPreview(d, unit), 380); };
   $('#tunerFile').onchange = ()=>tunerPreview(d, unit);
   $('#tunerSave').onclick = ()=>tunerSave(d);
+  const mt = manualThr[d.assay] || {};
+  const clr = $('#tunerClear');
+  if(Object.keys(mt).length){
+    clr.style.display = '';
+    clr.textContent = `清空逐图阈值（${Object.keys(mt).length}）`;
+    clr.onclick = ()=>{ delete manualThr[d.assay]; toast('已清空，全部改回 ImageJ 自动阈值'); $('#run').click(); };
+  }
   tunerPreview(d, unit);
 }
 async function tunerPreview(d, unit){
   const idx = $('#tunerFile').value, t = $('#tunerRange').value;
   const fd = new FormData();
   fd.append('assay', d.assay); fd.append('index', idx); fd.append('threshold', t);
-  const put=(id,key)=>{const e=$('#'+id); if(e&&e.value!=='') fd.append(key||id,e.value);};
-  put('scale'); put('min_area_px'); put('well_diameter_mm'); put('min_circ');
+  collectParams(fd);
   $('#tunerRes').textContent = '试算中…';
   try{
     const res = await fetch('/api/preview', {method:'POST', body:fd});
     const r = await res.json();
-    if(!res.ok) throw new Error(r.error || '试算失败');
-    $('#tunerRes').innerHTML = `阈值 <b>${r.threshold}</b> → <b style="color:var(--ink)">${r.count}</b> ${unit}`;
+    if(!res.ok || !r.ok) throw new Error(r.error || '试算失败');
+    $('#tunerRes').innerHTML = `阈值 <b>${r.threshold}</b> → <b style="color:var(--ink)">${r.count}</b> ${unit}`
+      + (d.assay==='scratch' && r.area ? ` · 面积 <b>${fmt(r.area)}</b> μm²` : '');
     const img = $('#tunerImg');
     if(r.overlay){ img.src = r.overlay + '?t=' + Date.now(); img.style.display='block'; }
   }catch(e){ $('#tunerRes').textContent = '试算失败：' + e.message; }
@@ -619,14 +727,12 @@ async function tunerSave(d){
   const sel = $('#tunerFile');
   const name = sel.selectedOptions[0].textContent;
   const t = +$('#tunerRange').value;
-  try{
-    const res = await fetch('/api/save_threshold', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({assay: d.assay, items: {[name]: t}})});
-    const r = await res.json();
-    if(!res.ok) throw new Error(r.error || '保存失败');
-    toast(`已固定：${name} → 阈值 ${t}`);
-  }catch(e){ toast(e.message, true); }
+  // 只作用于本次这批图（与 ImageJ 里手动拖阈值完全对应），不写死到文件、不影响以后
+  manualThr[d.assay] = manualThr[d.assay] || {};
+  manualThr[d.assay][name] = t;
+  toast(`本批已定：${name} → 阈值 ${t}，正在按此阈值重算`);
+  const btn = $('#run');
+  if(btn && !btn.disabled) btn.click();
 }
 
 function renderResult(d){
@@ -663,17 +769,19 @@ function renderResult(d){
 
   const keys = meta.cols.filter(k=>k==='时间点(h)' || valid.some(r=>r.metrics[k]!==undefined));
   let html = '<div class="tw"><table><thead><tr><th>文件名</th><th>分组</th>'
-    + keys.map(k=>`<th>${k}${UNIT[k]?' ('+UNIT[k]+')':''}</th>`).join('') + '</tr></thead><tbody>';
+    + keys.map(k=>`<th>${k}${UNIT[k]?' ('+UNIT[k]+')':''}</th>`).join('')
+    + '<th>阈值来源</th></tr></thead><tbody>';
   d.rows.forEach(r=>{
     if(r.error){
-      html += `<tr><td>${r.filename}</td><td colspan="${keys.length+1}" style="text-align:left;color:#C2410C">${r.error}</td></tr>`;
+      html += `<tr><td>${r.filename}</td><td colspan="${keys.length+2}" style="text-align:left;color:#C2410C">${r.error}</td></tr>`;
       return;
     }
     html += `<tr><td>${r.filename}</td><td>${r.group}</td>`
       + keys.map(k=>{
           if(k==='时间点(h)') return `<td>${(r.time_h===null||r.time_h===undefined)?'—':r.time_h}</td>`;
           return `<td>${fmt(r.metrics[k])}</td>`;
-        }).join('') + '</tr>';
+        }).join('')
+      + `<td style="text-align:left;color:var(--mute);font-size:12px">${r.t_source||'—'}</td></tr>`;
   });
   html += '</tbody></table></div>';
   $('#tableWrap').innerHTML = html;

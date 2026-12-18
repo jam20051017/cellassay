@@ -29,11 +29,13 @@ class AssayParams:
     threshold_delta: float = 0.0     # Otsu 偏移，用于微调松紧
     min_area_um2: float = 20.0       # Analyze Particles 下限
     max_area_um2: float = 0.0        # 0 = Infinity
+    max_area_px: float = 0.0        # 颗粒面积上限（px²）；>0 时优先于 μm²
     min_circ: float = 0.0
     max_circ: float = 1.0
     min_solidity: float = 0.0       # 剔除环形（滤膜孔）与碎片
     min_fill: float = 0.0           # 填充度下限：剔除中空的滤膜孔
     split_px: int = 5                # 分水岭种子抑制窗口半径
+    watershed: bool = True           # Process > Binary > Watershed（拆分粘连对象）
     exclude_edges: bool = True
     dark_objects: bool = True        # 未勾选 "Dark background" 时的默认行为
     seeded_cells: float = 0.0        # 克隆形成率分母
@@ -95,7 +97,7 @@ def _particle_filter(p: AssayParams):
 # ---------------------------------------------------------------- 1. Transwell
 TRANSWELL_DEFAULTS = AssayParams(bg_radius=0, sigma=0, min_area_um2=0, min_area_px=2200,
                                 min_circ=0.0, min_solidity=0.0, min_fill=0.0,
-                                split_px=8)
+                                split_px=8, watershed=True)
 
 
 def _prep(bgr: np.ndarray, p: AssayParams, fill: int | None = None):
@@ -161,7 +163,8 @@ def analyze_transwell(bgr: np.ndarray, p: AssayParams) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 2. 划痕愈合
-SCRATCH_DEFAULTS = AssayParams(bg_radius=0, sigma=0, min_area_um2=0, min_circ=0.0)
+SCRATCH_DEFAULTS = AssayParams(bg_radius=0, sigma=0, min_area_um2=0, min_circ=0.0,
+                              watershed=False)
 
 _TIME_RE = re.compile(r"(?:^|[_\-\s])t?(\d+(?:\.\d+)?)\s*h(?![a-zA-Z])", re.IGNORECASE)
 
@@ -403,7 +406,7 @@ def finalize_scratch(rows: list[dict[str, Any]], p: AssayParams) -> list[dict[st
 # ---------------------------------------------------------------- 3. 克隆形成
 COLONY_DEFAULTS = AssayParams(bg_radius=0, sigma=0, min_area_um2=0, min_area_px=0, min_circ=0.0,
                               min_solidity=0.0, min_fill=0.0, split_px=2,
-                              threshold_mode="robust", k_sigma=2.8)
+                              watershed=True, threshold_mode="robust", k_sigma=2.8)
 
 
 def analyze_colony(bgr: np.ndarray, p: AssayParams) -> dict[str, Any]:

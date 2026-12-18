@@ -34,23 +34,13 @@ def _thumb(img: np.ndarray, max_side: int = 900) -> np.ndarray:
 
 
 def _scratch_min_size(files: list[str]) -> float:
-    """划痕的 Analyze Particles「Size」下限：按图面积 0.02% 取。
+    """已停用（保留函数名以便外部脚本调用时不报错），返回 0。
 
-    阈值之后，细胞之间的零碎亮斑也是前景，24h 图里能占六到八成。
-    不过滤的话剩余划痕面积被抬高、迁移率被压低。
+    历史上这里按「图面积的 0.02%」推一个 Size 下限来剔除细胞间隙碎块。
+    ImageJ 没有这个规则，它只是为了让参考数字对上而拟合出来的经验值，
+    属于隐藏参数，已移除。要过滤碎块请在界面「Size 下限」里显式填写。
     """
-    from PIL import Image
-    areas: list[float] = []
-    for f in files[:9]:
-        try:
-            with Image.open(f) as im:
-                areas.append(float(im.size[0] * im.size[1]))
-        except Exception:
-            continue
-    if not areas:
-        return 500.0
-    areas.sort()
-    return max(500.0, areas[len(areas) // 2] * 0.0002)
+    return 0.0
 
 
 def _scale_for(assay: str, path: str, p: AssayParams) -> float:
@@ -68,35 +58,35 @@ def _scale_for(assay: str, path: str, p: AssayParams) -> float:
     return p.scale_um_per_px or 1.0
 
 
-def _threshold_plan(assay: str, files: list[str], fixed: int, method: str, delta: float = 0.0):
+def _threshold_plan(assay: str, files: list[str], fixed: int, method: str,
+                    delta: float = 0.0, manual: dict[str, int] | None = None):
     """返回 {文件名: (阈值, 来源)}；阈值 -1 表示交给 ImageJ 自动阈值。
 
-    delta 为界面上的「阈值微调 Δ」：正数收紧（前景变少），负数放宽。
-    只作用于手动/标定阈值——ImageJ 自动阈值在 Java 内部算，Python 拿不到中间值。
+    优先级只有三层，没有第四层：
+      1. 本图手动阈值（界面上逐图试算后指定，可见）
+      2. 整批手动阈值（界面「固定阈值」填 0-255）
+      3. ImageJ AutoThresholder（-1，默认）
+
+    这里不再读 ij/thresholds.json 的历史标定表：那张表是早期为了把参考数字
+    凑一致而逐图拟合出来的，用它等于跳过 ImageJ 的算法，属于假一致。
     """
     names = [os.path.basename(f) for f in files]
+    manual = manual or {}
 
     def adj(t: int) -> int:
         if t is None or t < 0:
             return t
         return int(max(0, min(255, t + delta)))
 
-    if fixed >= 0:
-        return {n: (adj(fixed), "手动") for n in names}
-    if fixed in (-1, -2):
-        # -1 智能模式：该图有标定就用标定，没有才用自动阈值；-2 强制走标定表
-        fallback = ij.default_threshold(assay) if fixed == -2 else None
-        plan = {}
-        for n in names:
-            exact = ij.calibrated_threshold(assay, n)
-            if exact is not None:
-                plan[n] = (adj(exact), "标定")
-            elif fallback is not None:
-                plan[n] = (adj(fallback), "标定中位")
-            else:
-                plan[n] = (-1, f"自动{method}")
-        return plan
-    return {n: (-1, f"自动{method}") for n in names}
+    plan = {}
+    for n in names:
+        if n in manual:
+            plan[n] = (adj(int(manual[n])), "手动·本图")
+        elif fixed is not None and fixed >= 0:
+            plan[n] = (adj(fixed), "手动·整批")
+        else:
+            plan[n] = (-1, f"ImageJ 自动({method})")
+    return plan
 
 
 def _scratch_geometry(mask_path: str, area_px: float, scale: float) -> dict:
@@ -191,21 +181,27 @@ def _records_for(d: dict, scale: float) -> list[dict]:
             for i, o in enumerate(d.get("objects", []))]
 
 
-def _steps_for(assay: str, p: AssayParams, min_px: float, scale: float) -> list[str]:
+def _steps_for(assay: str, p: AssayParams, min_px: float, scale: float,
+               max_px: float | None = None) -> list[str]:
     s = ["Image > Type > 8-bit（convertToByte）"]
     if p.bg_radius > 0:
         s.append(f"Process > Subtract Background（rolling ball radius = {p.bg_radius}）")
     if p.sigma > 0:
-        s.append(f"Process > Filters > Gaussian Blur（sigma = {p.sigma}）" if p.use_blur else "")
+        s.append(f"Process > Filters > Gaussian Blur（sigma = {p.sigma}）")
+    if p.median_radius > 0:
+        s.append(f"Process > Filters > Median（radius = {p.median_radius}）")
     s = [x for x in s if x]
+    size_txt = f"size {min_px:.0f}-{'Infinity' if not max_px else format(max_px, '.0f')} px²"
     if assay == "scratch":
         s.append("Image > Adjust > Threshold（AutoThresholder 或手动阈值，dark objects）")
-        s.append(f"Analyze > Analyze Particles（size {min_px:.0f}-Infinity px²，"
-                 f"只留主划痕带；不做分水岭）")
+        s.append(f"Analyze > Analyze Particles（{size_txt}，只留主划痕带；不做分水岭）")
     else:
         s.append("Image > Adjust > Threshold（AutoThresholder 或手动阈值，dark objects）")
-        s.append("Process > Binary > Watershed（EDM.toWatershed，拆分粘连对象）")
-        s.append(f"Analyze > Analyze Particles（size {min_px:.0f}-Infinity px²，"
+        if p.watershed:
+            s.append("Process > Binary > Watershed（EDM.toWatershed，拆分粘连对象）")
+        if p.fill_holes:
+            s.append("Process > Binary > Fill Holes（填孔洞）")
+        s.append(f"Analyze > Analyze Particles（{size_txt}，"
                  f"circularity {p.min_circ}-{p.max_circ}，Exclude on edges={p.exclude_edges}）")
     s.append(f"物理单位换算：scale = {scale:g} μm/px，面积 = 像素面积 × scale²")
     s.append("叠加图与逐对象数据均由 ImageJ ParticleAnalyzer 输出，与表格数字同源")
@@ -214,7 +210,8 @@ def _steps_for(assay: str, p: AssayParams, min_px: float, scale: float) -> list[
 
 def run_batch(files: list[str], assay: str, params: AssayParams,
               work_dir: str, progress=None, engine: str = "imagej",
-              threshold_method: str = "Default", fixed_threshold: int = -1) -> dict:
+              threshold_method: str = "Default", fixed_threshold: int = -1,
+              manual_thresholds: dict[str, int] | None = None) -> dict:
     if not ij.available():
         raise RuntimeError("ImageJ 未就绪：请确认 ij/ij.jar 与 java 可用（scripts/setup_imagej.py）")
 
@@ -223,61 +220,56 @@ def run_batch(files: list[str], assay: str, params: AssayParams,
     os.makedirs(thumb_dir, exist_ok=True)
 
     plan = _threshold_plan(assay, files, fixed_threshold, threshold_method,
-                           params.threshold_delta)
+                           params.threshold_delta, manual_thresholds)
     scale0 = _scale_for(assay, files[0], params) if files else 1.0
-    # -1 智能模式：只借用标定阈值，预处理参数全听界面；-2 严格复现：整套用标定表
-    cal = ij.calibrated_params(assay) if fixed_threshold == -2 else {}
-    min_px0 = cal.get("min_px")
+
+    def px_min(scale: float) -> float:
+        if params.min_area_px > 0:
+            return float(params.min_area_px)
+        if params.min_area_um2 > 0:
+            return float(params.min_area_um2) / scale ** 2
+        return 0.0
+
+    def px_max(scale: float) -> float | None:
+        if params.max_area_px > 0:
+            return float(params.max_area_px)
+        if params.max_area_um2 > 0:
+            return float(params.max_area_um2) / scale ** 2
+        return None
 
     rows: list[dict] = []
     steps: list[str] = []
-    # 同阈值、同 scale 的图合并成一次 ImageJ 调用
+    # 同阈值、同尺度的图合并成一次 ImageJ 调用
     batches: dict[tuple, list[str]] = {}
     for f in files:
         name = os.path.basename(f)
         scale = _scale_for(assay, f, params)
-        # 优先级：界面显式填写 > 标定表 > μm² 换算 > 不过滤
-        # （之前标定表优先，导致界面上改"最小颗粒面积"完全不生效）
-        if params.min_area_px > 0:
-            min_px = params.min_area_px
-        elif min_px0 is not None:
-            min_px = min_px0
-        elif params.min_area_um2 > 0:
-            min_px = params.min_area_um2 / scale ** 2
-        else:
-            min_px = 0.0
-        item = ij.calibrated_item(assay, name) if fixed_threshold in (-1, -2) else {}
-        # 单图级覆盖（为复现参考值而记录）> 界面勾选
-        ex = item.get("exclude", params.exclude_edges)
-        min_px_i = float(item.get("min_px", min_px))
-        # 划痕用浮点阈值：面积对阈值极敏感（8-bit 一档差 6%），整数档对不准参考值。
-        # 标定表给了 tf 就用它；只给了整数 t 时取 t+0.5（与 8-bit 判定完全等价）。
-        tf_i = -1.0
-        if assay == "scratch" and plan[name][0] >= 0:
-            tf_i = float(item.get("tf", plan[name][0] + 0.5))
-        key = (plan[name][0], round(scale, 8), round(min_px_i, 4), bool(ex), round(tf_i, 4))
+        # Size 只来自界面（px² 优先，其次 μm²），不再有逐图覆盖
+        min_px = px_min(scale)
+        max_px = px_max(scale)
+        ex = False if assay == "scratch" else params.exclude_edges
+        watershed = False if assay == "scratch" else bool(params.watershed)
+        key = (plan[name][0], round(scale, 8), round(min_px, 4),
+               round(max_px, 4) if max_px else 0.0, bool(ex), bool(watershed))
         batches.setdefault(key, []).append(f)
 
-    for (tval, scale, min_px, ex, tfv), group in sorted(batches.items(), key=lambda kv: str(kv[0])):
-        is_scratch = assay == "scratch"
-        # 划痕：ImageJ 阈值 → Analyze Particles，Size 下限只留主划痕带；不填洞、不分水岭
-        if is_scratch:
-            min_size_run = params.min_area_px if params.min_area_px > 0 else _scratch_min_size(files)
-        else:
-            min_size_run = min_px
+    for (tval, scale, min_px, max_px, ex, watershed), group in sorted(
+            batches.items(), key=lambda kv: str(kv[0])):
+        min_size_run = min_px
+        max_size_run = max_px or None
         res = ij.analyze(
             group, work_dir, method=threshold_method, fixed=tval,
             dark=params.dark_objects,
-            watershed=not is_scratch,
-            exclude=False if is_scratch else ex,
+            watershed=watershed,
+            exclude=ex,
             min_size=min_size_run,
-            max_size=None,
+            max_size=max_size_run,
             min_circ=params.min_circ, max_circ=params.max_circ,
-            blur=cal.get("blur", params.sigma if params.sigma > 0 else 0.0),
-            median=cal.get("median", params.median_radius),
-            bg=cal.get("bg", params.bg_radius),
-            holes=cal.get("holes", params.fill_holes),
-            tf=tfv,
+            blur=params.sigma if params.sigma > 0 else 0.0,
+            median=params.median_radius,
+            bg=params.bg_radius,
+            holes=params.fill_holes,
+            delta=int(params.threshold_delta or 0),
             overlay_max=1100)
 
         for f in group:
@@ -317,7 +309,7 @@ def run_batch(files: list[str], assay: str, params: AssayParams,
                 "engine": "ImageJ",
             })
             if not steps:
-                steps = _steps_for(assay, params, min_size_run, scale)
+                steps = _steps_for(assay, params, min_size_run, scale, max_size_run)
         if progress:
             progress(len(rows), len(files), group[-1])
 

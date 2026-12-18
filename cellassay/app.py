@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 import json
+import shutil
 import logging
 import webbrowser
 import threading
@@ -13,7 +14,6 @@ import threading
 from flask import Flask, jsonify, request, send_file, send_from_directory, render_template
 from werkzeug.exceptions import HTTPException
 
-from .core import imageops
 from .core.assays import AssayParams, ASSAYS, group_key, parse_time_h
 from .core.pipeline import run_batch
 from .report.excel_report import build_report
@@ -73,9 +73,13 @@ def parse_params(form, assay: str) -> AssayParams:
         threshold_delta=_f(form, "threshold_delta", d.threshold_delta),
         min_area_um2=_f(form, "min_area_um2", d.min_area_um2),
         max_area_um2=_f(form, "max_area_um2", d.max_area_um2),
+        max_area_px=_f(form, "max_area_px", d.max_area_px),
         min_circ=_f(form, "min_circ", d.min_circ),
         max_circ=_f(form, "max_circ", d.max_circ),
         exclude_edges=_b(form, "exclude_edges", d.exclude_edges),
+        watershed=_b(form, "watershed", d.watershed),
+        fill_holes=_b(form, "fill_holes", d.fill_holes),
+        median_radius=int(_f(form, "median_radius", d.median_radius)),
         dark_objects=_b(form, "dark_objects", d.dark_objects),
         seeded_cells=_f(form, "seeded_cells", d.seeded_cells),
         polarity=form.get("polarity", "auto"),
@@ -145,18 +149,39 @@ def api_analyze():
 
 
 def _fixed(form) -> int:
-    """固定阈值：-1 = 优先标定阈值、其余参数听界面（默认）；0-255 = 手动。
+    """固定阈值：-1 = 走 ImageJ 自动阈值（默认）；0-255 = 整批统一手动阈值。
 
-    -2 为「严格复现参考表」，会连同背景扣除/面积下限等一起锁回标定表，
-    只能显式指定，不再作为缺省值（否则界面上调任何预处理参数都无效）。
+    不再有 -2（历史标定表）通道：那张表是按参考数字反推出来的，
+    用它等于绕过 ImageJ 的算法，得到的是假一致。
     """
     raw = (form.get("fixed_threshold") or "").strip()
     if raw == "":
         return -1
     try:
-        return int(float(raw))
+        v = int(float(raw))
     except Exception:
         return -1
+    return v if 0 <= v <= 255 else -1
+
+
+def _manual_map(form) -> dict[str, int]:
+    """逐图阈值（界面「阈值试算」里对某张图定下的值），形如 {"1.jpg": 151}。"""
+    raw = form.get("thresholds")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return {}
+    out: dict[str, int] = {}
+    for k, v in (data or {}).items():
+        try:
+            t = int(float(v))
+        except Exception:
+            continue
+        if 0 <= t <= 255:
+            out[str(k)] = t
+    return out
 
 
 def _execute(assay: str, paths: list[str], batch_id: str, form):
@@ -165,7 +190,8 @@ def _execute(assay: str, paths: list[str], batch_id: str, form):
     try:
         result = run_batch(paths, assay, params, os.path.join(OUT, batch_id),
                        threshold_method=form.get("threshold_method", "Default"),
-                       fixed_threshold=_fixed(form))
+                       fixed_threshold=_fixed(form),
+                       manual_thresholds=_manual_map(form))
     except Exception as e:            # 单批整体失败也要回 JSON，不能返回 HTML
         log.exception("分析失败 batch=%s", batch_id)
         return jsonify({"error": f"分析失败：{e}"}), 500
@@ -188,10 +214,60 @@ def _execute(assay: str, paths: list[str], batch_id: str, form):
 
 
 
+def _prune_previews(keep: int = 40) -> None:
+    """试算目录只留最近若干份，避免拖动滑块把磁盘塞满。"""
+    try:
+        dirs = [os.path.join(OUT, d) for d in os.listdir(OUT)
+                if d.startswith("pv") and os.path.isdir(os.path.join(OUT, d))]
+    except Exception:
+        return
+    if len(dirs) <= keep:
+        return
+    dirs.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    for p in dirs[keep:]:
+        try:
+            shutil.rmtree(p, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _preview_row(path: str, assay: str, form, fixed_override: int | None = None) -> dict:
+    """单图试算：与正式批处理走同一条 ImageJ 流水线，保证「所见即所得」。"""
+    _prune_previews()
+    bid = "pv" + uuid.uuid4().hex[:10]
+    params = parse_params(form, assay)
+    fixed = int(fixed_override) if fixed_override is not None else _fixed(form)
+    result = run_batch([path], assay, params, os.path.join(OUT, bid),
+                       threshold_method=form.get("threshold_method", "Default"),
+                       fixed_threshold=fixed)
+    row = (result.get("rows") or [{}])[0]
+    if row.get("error"):
+        return {"ok": False, "error": row["error"]}
+    ov = row.get("overlay")
+    src = row.get("source")
+    m = row.get("metrics") or {}
+    is_scratch = assay == "scratch"
+    return {
+        "ok": True,
+        "batch_id": bid,
+        "file": row.get("filename"),
+        "threshold": row.get("threshold"),
+        "count": (round(float(m.get("划痕面积(px²)", 0))) if is_scratch
+                  else int(m.get("细胞数（个）", m.get("克隆数（个）", 0)))),
+        "area": round(float(m.get("划痕面积", 0)), 2) if is_scratch else None,
+        "area_px": round(float(m.get("划痕面积(px²)", 0))) if is_scratch else None,
+        "metrics": m,
+        "scale": row.get("scale"),
+        "unit": "面积(px²)" if is_scratch else "个",
+        "overlay": f"/preview/{bid}/{os.path.basename(ov)}" if ov else None,
+        "source": f"/preview/{bid}/thumbs/{os.path.basename(src)}" if src else None,
+        "steps": result.get("steps") or [],
+    }
+
+
 @app.post("/api/preview")
 def api_preview():
-    """单图单阈值试算：拖动滑块时实时返回计数与分割图。"""
-    from .core import ij_engine as ije
+    """已上传图片的单图试算：拖动阈值滑块时实时返回计数与分割图。"""
     assay = request.form.get("assay", "transwell")
     paths = PATHS.get(assay)
     if not paths:
@@ -202,70 +278,36 @@ def api_preview():
         idx = 0
     if not (0 <= idx < len(paths)) or not os.path.exists(paths[idx]):
         return jsonify({"error": "图片不存在，请重新上传"}), 400
-    f = paths[idx]
 
-    params = parse_params(request.form, assay)
-    scale = params.scale_um_per_px or 1.0
-    if assay == "colony" and params.well_diameter_mm > 0:
-        try:
-            gray = imageops.to_gray(imageops.read_image(f))
-            roi = imageops.well_roi(gray)
-            if roi is not None and roi.sum() > 100:
-                scale = params.well_diameter_mm * 1000.0 / (2.0 * float((roi.sum() / 3.1415926) ** 0.5))
-        except Exception:
-            pass
-    min_px = params.min_area_px if params.min_area_px > 0 else (
-        params.min_area_um2 / scale ** 2 if params.min_area_um2 > 0 else 0.0)
-    is_scratch = assay == "scratch"
     t = int(_f(request.form, "threshold", -1))
-
-    bid = "pv" + uuid.uuid4().hex[:10]
     try:
-        res = ije.analyze([f], os.path.join(OUT, bid),
-                          method=request.form.get("threshold_method", "Default"), fixed=t,
-                          dark=params.dark_objects, watershed=not is_scratch,
-                          exclude=False if is_scratch else params.exclude_edges,
-                          holes=False, min_size=0.0 if is_scratch else min_px,
-                          max_size=None, min_circ=params.min_circ,
-                          max_circ=params.max_circ, blur=0.0, median=0, bg=0.0,
-                          overlay_max=900)
+        return jsonify(_preview_row(paths[idx], assay, request.form,
+                                    fixed_override=t if t >= 0 else None))
     except Exception as e:
         return jsonify({"error": f"试算失败：{e}"}), 500
-    d = res.get(os.path.basename(f), {})
-    s2 = scale ** 2
-    return jsonify({
-        "ok": True, "file": os.path.basename(f), "index": idx,
-        "threshold": d.get("threshold"),
-        "count": int(d.get("n", 0)) if not is_scratch else round(float(d.get("areaSum", 0))),
-        "area": round(float(d.get("areaSum", 0)) * s2, 2),
-        "overlay": f"/preview/{bid}/{d.get('overlay')}" if d.get("overlay") else None,
-        "unit": "面积(px²)" if is_scratch else "个",
-    })
 
 
-@app.post("/api/save_threshold")
-def api_save_threshold():
-    """把当前图的阈值写进标定表，之后同名文件自动套用。"""
-    from .core import ij_engine as ije
-    if not request.is_json:
-        return jsonify({"error": "需要 JSON"}), 400
-    body = request.get_json()
-    assay = body.get("assay")
-    items = body.get("items") or {}
-    if assay not in ASSAYS or not items:
-        return jsonify({"error": "参数不完整"}), 400
-    path = os.path.join(iJeDir(), "thresholds.json")
+@app.post("/api/preview_file")
+def api_preview_file():
+    """上传前试算：先用一张图把参数（阈值/Size/圆度/分水岭）调好，再跑整批。"""
+    assay = request.form.get("assay", "transwell")
+    if assay not in ASSAYS:
+        return jsonify({"error": "未知实验类型"}), 400
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"error": "请先选择一张图片"}), 400
+    bid = "pv" + uuid.uuid4().hex[:10]
+    updir = os.path.join(OUT, bid, "uploads")
+    os.makedirs(updir, exist_ok=True)
+    path = os.path.join(updir, _safe_name(f.filename))
+    f.save(path)
+    t = int(_f(request.form, "threshold", -1))
     try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except Exception:
-        data = {}
-    block = data.setdefault(assay, {"params": {}, "items": {}})
-    block.setdefault("items", {}).update({k: {"t": int(v)} for k, v in items.items()})
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    ije.load_thresholds.cache_clear()
-    return jsonify({"ok": True, "saved": len(items)})
+        return jsonify(_preview_row(path, assay, request.form,
+                                    fixed_override=t if t >= 0 else None))
+    except Exception as e:
+        log.exception("试算失败")
+        return jsonify({"error": f"试算失败：{e}"}), 500
 
 
 @app.post("/api/reanalyze")

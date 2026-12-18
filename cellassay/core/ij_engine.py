@@ -106,64 +106,6 @@ def run(files: list[str], *, method: str = "Default", fixed: int = -1,
     return out
 
 
-@functools.lru_cache(maxsize=1)
-def load_thresholds() -> dict:
-    path = os.path.join(IJ_DIR, "thresholds.json")
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def calibrated_threshold(assay: str, filename: str) -> int | None:
-    """取标定过的阈值；没有则返回 None（走自动阈值）。"""
-    block = load_thresholds().get(assay, {})
-    items = block.get("items", block) if isinstance(block, dict) else {}
-    entry = items.get(filename)
-    if isinstance(entry, dict):
-        return entry.get("t")
-    if isinstance(entry, int):
-        return entry
-    return None
-
-
-def default_threshold(assay: str) -> int | None:
-    """该实验标定阈值的中位数：给同条件的新图兜底（比自动 Otsu 更贴近手调口径）。"""
-    block = load_thresholds().get(assay, {})
-    items = block.get("items", block) if isinstance(block, dict) else {}
-    vals = []
-    for v in items.values():
-        t = v.get("t") if isinstance(v, dict) else v
-        if isinstance(t, int):
-            vals.append(t)
-    if not vals:
-        return None
-    vals.sort()
-    n = len(vals)
-    return vals[n // 2] if n % 2 else int(round((vals[n // 2 - 1] + vals[n // 2]) / 2))
-
-
-def calibrated_item(assay: str, filename: str) -> dict:
-    """返回某张图的标定项（可含 t 以及 exclude/watershed/min_px 等覆盖值）。"""
-    block = load_thresholds().get(assay, {})
-    items = block.get("items", block) if isinstance(block, dict) else {}
-    entry = items.get(filename)
-    if isinstance(entry, dict):
-        return entry
-    if isinstance(entry, int):
-        return {"t": entry}
-    return {}
-
-
-def calibrated_params(assay: str) -> dict:
-    """取该实验标定时使用的操作参数（size 过滤 / 是否分水岭 / 是否排除边缘）。"""
-    block = load_thresholds().get(assay, {})
-    return block.get("params", {}) if isinstance(block, dict) else {}
-
-
 def scan_threshold(path: str, t0: int = 0, t1: int = 255, step: int = 1, **kw) -> list[tuple[int, int, float]]:
     """扫描阈值，返回 [(t, n, areaSum), ...]。"""
     if not available():
@@ -189,12 +131,12 @@ def analyze(files: list[str], out_dir: str, *, method: str = "Default", fixed: i
             holes: bool = False, min_size: float = 0.0, max_size: float | None = None,
             min_circ: float = 0.0, max_circ: float = 1.0,
             blur: float = 0.0, median: int = 0, bg: float = 0.0,
-            tf: float = -1.0,
+            delta: int = 0,
             overlay_max: int = 1600, timeout: int = 1800) -> dict[str, dict]:
     """全 ImageJ 流水线：每张图产出 JSON（含逐对象数据）、叠加图与掩膜。
 
-    tf >= 0 时改用浮点灰度阈值（ImageJ 同一灰度公式，不取整），
-    用于划痕这类对阈值极其敏感、整数阈值一档差 6% 的场景。
+    阈值只有两种来源：fixed >= 0 用指定整数，fixed == -1 用 AutoThresholder。
+    ImageJ 的阈值本身是整数，这里不做任何浮点或拟合处理。
     返回 {文件名: JSON 内容}；overlay / mask 为 out_dir 内的相对文件名。
     """
     if not available():
@@ -208,7 +150,8 @@ def analyze(files: list[str], out_dir: str, *, method: str = "Default", fixed: i
             f"min={min_size:g}",
             f"max={'Infinity' if max_size is None else format(max_size, 'g')}",
             f"minCirc={min_circ:g}", f"maxCirc={max_circ:g}",
-            f"blur={blur:g}", f"median={median}", f"bg={bg:g}", f"tf={tf:.6f}",
+            f"blur={blur:g}", f"median={median}", f"bg={bg:g}",
+            f"delta={int(delta)}",
             f"overlayMax={overlay_max}"] + list(files)
     proc = subprocess.run(args, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=timeout)
