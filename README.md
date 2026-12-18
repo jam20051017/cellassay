@@ -4,6 +4,8 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![ImageJ](https://img.shields.io/badge/Algorithm-ImageJ-e97a1c.svg)](https://imagej.net/)
 
+> **EN:** A two-panel research toolbox: cell-assay analysis (Transwell count, scratch healing, colony formation) and image duplication checking, replaying ImageJ pipelines.
+
 一个页面两个板块，顶部切换，功能各自完整：
 
 | 板块 | 内容 | 服务端口 |
