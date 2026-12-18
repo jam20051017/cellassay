@@ -1,5 +1,9 @@
 # CellAssay 科研工具箱（细胞实验分析 + 图片查重）
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![ImageJ](https://img.shields.io/badge/Algorithm-ImageJ-e97a1c.svg)](https://imagej.net/)
+
 一个页面两个板块，顶部切换，功能各自完整：
 
 | 板块 | 内容 | 服务端口 |
@@ -276,3 +280,12 @@ python scripts/smoke_test.py
   换算成 μm² 的克隆面积分级依赖标尺，未标定时只按 px² 统计。
 - 划痕要求同一张图内划痕走向一致（横向或纵向均可）；多条不同方向的划痕需分开分析。
 - 严重过曝、离焦或带黑色视野边框的图，建议先裁剪再上传。
+
+
+---
+
+## ⭐ 支持这个项目
+
+如果它帮你省下了时间，欢迎点个 **Star**，也欢迎提 Issue 或 PR —— 这能让更多需要它的人看到。
+
+- License: [MIT](./LICENSE)
